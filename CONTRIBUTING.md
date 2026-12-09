@@ -4,13 +4,13 @@ KEAP is a research port built on TorchTitan. Issues and focused pull requests ar
 
 ## Local checks
 
-Use Python 3.11 or newer. Install TorchTitan's dependencies for full development, or the CPU replay test dependencies for work confined to `torchtitan/experiments/keap`:
+Use Python 3.11 or newer. Install TorchTitan's dependencies for full development, or the CPU replay test dependencies for work confined to `torchtitan/models/keap`:
 
 ```bash
 python -m pip install torch numpy spmd_types torch_remat pytest ruff
-python -m pytest -q tests/unit_tests/cpu/experiments/keap
-ruff check torchtitan/experiments/keap tests/unit_tests/cpu/experiments/keap
-ruff format --check torchtitan/experiments/keap tests/unit_tests/cpu/experiments/keap
+python -m pytest -q tests/unit_tests/cpu/models/keap
+ruff check torchtitan/models/keap tests/unit_tests/cpu/models/keap
+ruff format --check torchtitan/models/keap tests/unit_tests/cpu/models/keap
 ```
 
 Please include a test that checks gradients against an explicit fixed selector when changing replay behavior. For stochastic paths, verify that recomputation reuses the forward selection. State the model, hardware, and measurement method for performance claims. Keep private experiment configurations and run settings out of pull requests.

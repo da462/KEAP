@@ -7,17 +7,21 @@ import pytest
 import torch
 
 from torchtitan.config.parallelism import ParallelismConfig
-from torchtitan.experiments.keap import (
+from torchtitan.models.common.attention import InnerAttention, QKVLinear
+from torchtitan.models.common.linear import (
+    ColumnParallelLinear,
+    Linear,
+    RowParallelLinear,
+)
+from torchtitan.models.keap import (
     KEAPAttention,
     KEAPConfig,
     KEAPFeedForward,
     ReplayPolicy,
     apply_keap,
 )
-from torchtitan.experiments.keap import model as keap_model
-from torchtitan.experiments.keap.selection import select_replay_factor
-from torchtitan.models.common.attention import InnerAttention, QKVLinear
-from torchtitan.models.common.linear import Linear
+from torchtitan.models.keap import model as keap_model
+from torchtitan.models.keap.selection import select_replay_factor
 from torchtitan.models.llama3 import build_model_config
 
 
@@ -38,11 +42,19 @@ class SumAttention(InnerAttention):
         return q + k + v
 
 
-def make_module(target: str, policy: ReplayPolicy, *, gqa: bool = False):
+def make_module(
+    target: str,
+    policy: ReplayPolicy,
+    *,
+    gqa: bool = False,
+    parallel_projection: bool = False,
+):
+    column = ColumnParallelLinear if parallel_projection else Linear
+    row = RowParallelLinear if parallel_projection else Linear
     if target == "ffn":
         config = KEAPFeedForward.Config(
-            w13=Linear.Config(in_features=4, out_features=6, num_linears=2),
-            w2=Linear.Config(in_features=6, out_features=4),
+            w13=column.Config(in_features=4, out_features=6, num_linears=2),
+            w2=row.Config(in_features=6, out_features=4),
             policy=policy,
         )
     else:
@@ -57,12 +69,12 @@ def make_module(target: str, policy: ReplayPolicy, *, gqa: bool = False):
                 head_dim=2,
                 n_heads=heads,
                 n_kv_heads=kv_heads,
-                wqkv=Linear.Config(
+                wqkv=column.Config(
                     in_features=4,
                     out_features=(heads + 2 * kv_heads) * 2,
                 ),
             ),
-            wo=Linear.Config(in_features=8, out_features=4),
+            wo=row.Config(in_features=8, out_features=4),
             inner_attention=SumAttention.Config(),
             rope=None,
             policy=policy,
@@ -76,8 +88,9 @@ def make_module(target: str, policy: ReplayPolicy, *, gqa: bool = False):
 @pytest.mark.parametrize(
     "granularity,replay", [("token", "mask"), ("microbatch", "slice")]
 )
+@pytest.mark.parametrize("parallel_projection", [False, True])
 def test_forward_and_gradients_use_one_selector(
-    monkeypatch, target, selection, granularity, replay
+    monkeypatch, target, selection, granularity, replay, parallel_projection
 ):
     policy = ReplayPolicy(
         keep_fraction=0.5,
@@ -86,7 +99,7 @@ def test_forward_and_gradients_use_one_selector(
         replay=replay,
         max_inverse_probability=4 if selection == "sampling" else None,
     )
-    module = make_module(target, policy)
+    module = make_module(target, policy, parallel_projection=parallel_projection)
     reference = copy.deepcopy(module)
     x = torch.randn(3, 4, requires_grad=True)
     x_reference = x.detach().clone().requires_grad_()
@@ -233,16 +246,28 @@ def test_parameter_gradients_when_input_does_not_require_grad():
 
 
 def test_llama_config_builds_keap_modules():
-    policy = ReplayPolicy(
+    attention_policy = ReplayPolicy(
         keep_fraction=0.5,
         selection="topk",
         granularity="token",
         replay="mask",
     )
+    ffn_policy = ReplayPolicy(
+        keep_fraction=0.5,
+        selection="topk",
+        granularity="microbatch",
+        replay="slice",
+    )
     base = build_model_config(
         "debugmodel", parallelism=ParallelismConfig(), seq_len=8, attn_backend="flex"
     )
-    configured = apply_keap(base, KEAPConfig(attention=policy, feed_forward=policy))
+    configured = apply_keap(
+        base, KEAPConfig(attention=attention_policy, feed_forward=ffn_policy)
+    )
     block = configured.layers[0].build()
     assert isinstance(block.attention, KEAPAttention)
     assert isinstance(block.feed_forward, KEAPFeedForward)
+    block.feed_forward(torch.randn(2, base.dim)).sum().backward()
+    assert all(
+        parameter.grad is not None for parameter in block.feed_forward.parameters()
+    )

@@ -12,13 +12,20 @@ from dataclasses import dataclass, replace
 
 import torch
 import torch.nn.functional as F
+from torch.distributed.tensor import DTensor
 from torch.utils.checkpoint import checkpoint
 
+from torchtitan.distributed.parallelism_context import MeshAxisName
+from torchtitan.distributed.spmd_types import spmd_mesh_group
 from torchtitan.models.common.activation import SwiGLU
 from torchtitan.models.common.attention import GQAttention
 from torchtitan.models.common.decoder import Decoder
 from torchtitan.models.common.feed_forward import DenseFeedForward
-from torchtitan.models.common.linear import Linear
+from torchtitan.models.common.linear import (
+    ColumnParallelLinear,
+    Linear,
+    RowParallelLinear,
+)
 
 from .selection import ReplayPolicy, select_replay_factor
 
@@ -29,6 +36,19 @@ class KEAPConfig:
 
     attention: ReplayPolicy | None = None
     feed_forward: ReplayPolicy | None = None
+
+
+def _require_sliced_linears(first: Linear, second: Linear, target: str) -> None:
+    if (
+        type(first) not in (Linear, ColumnParallelLinear)
+        or type(second) not in (Linear, RowParallelLinear)
+        or spmd_mesh_group(MeshAxisName.TP) is not None
+        or isinstance(first.weight, DTensor)
+        or isinstance(second.weight, DTensor)
+    ):
+        raise ValueError(
+            f"sliced KEAP {target} requires unsharded dense Linear projections"
+        )
 
 
 def _checkpoint_replay(
@@ -90,10 +110,7 @@ class KEAPFeedForward(DenseFeedForward):
         return self.w2(activation * factor.to(dtype=activation.dtype))
 
     def _sliced_replay(self, x: torch.Tensor, factor: torch.Tensor) -> torch.Tensor:
-        if type(self.w13) is not Linear or type(self.w2) is not Linear:
-            raise ValueError(
-                "sliced KEAP FFN requires ordinary unsharded Linear modules"
-            )
+        _require_sliced_linears(self.w13, self.w2, "FFN")
         if type(self.activation_fn) is not SwiGLU:
             raise ValueError("sliced KEAP FFN requires SwiGLU")
         if self.w13.weight.ndim != 3 or self.w2.weight.ndim != 2:
@@ -212,10 +229,7 @@ class KEAPAttention(GQAttention):
         attention_metadata,
         positions: torch.Tensor | None,
     ) -> torch.Tensor:
-        if type(self.qkv_linear.wqkv) is not Linear or type(self.wo) is not Linear:
-            raise ValueError(
-                "sliced KEAP attention requires ordinary unsharded Linear modules"
-            )
+        _require_sliced_linears(self.qkv_linear.wqkv, self.wo, "attention")
         qkv_weight = self.qkv_linear.wqkv.weight
         if (
             qkv_weight.ndim != 2

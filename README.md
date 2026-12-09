@@ -2,7 +2,7 @@
 
 A [TorchTitan](https://github.com/pytorch/torchtitan) port of **Know What You Need: Efficient Activation Checkpointing**. The method keeps the forward pass exact and reconstructs selected components during backward. Read the [paper](https://arxiv.org/abs/2611.09614).
 
-Based on TorchTitan [`97230c2`](https://github.com/pytorch/torchtitan/commit/97230c20a4c69f225df654ad7ddbad4e624eff7f). The KEAP implementation is in [`torchtitan/experiments/keap`](torchtitan/experiments/keap).
+Based on TorchTitan [`97230c2`](https://github.com/pytorch/torchtitan/commit/97230c20a4c69f225df654ad7ddbad4e624eff7f). The KEAP implementation is in [`torchtitan/models/keap`](torchtitan/models/keap).
 
 ## What is included
 
@@ -16,7 +16,7 @@ Based on TorchTitan [`97230c2`](https://github.com/pytorch/torchtitan/commit/972
 Apply a policy to a TorchTitan model config before building the model:
 
 ```python
-from torchtitan.experiments.keap import KEAPConfig, ReplayPolicy, apply_keap
+from torchtitan.models.keap import KEAPConfig, ReplayPolicy, apply_keap
 
 
 def configure(recipe, *, keep_fraction: float):
@@ -45,6 +45,6 @@ adamw_config = replace(adamw_config, lr=adamw_lr)
 
 ## Validation
 
-Run `python -m pytest -q tests/unit_tests/cpu/experiments/keap`. The tests cover forward values, fixed-selector gradients, sampling, slicing, grouping, and RNG replay. Sliced paths require unsharded `Linear` projections; sliced attention requires equal query and key/value head counts. GPU and distributed performance have not yet been validated.
+Run `python -m pytest -q tests/unit_tests/cpu/models/keap`. The tests cover forward values, fixed-selector gradients, sampling, slicing, grouping, and RNG replay. Sliced paths require unsharded `Linear` projections; sliced attention requires equal query and key/value head counts. GPU and distributed performance have not yet been validated.
 
 KEAP is by Danyal Ahmed and Edouard Oyallon. TorchTitan remains under the [BSD 3-Clause License](LICENSE).
