@@ -1,40 +1,21 @@
 cff-version: 1.2.0
-title: torchtitan
-message: "If you use torchtitan, please cite it as below."
+title: KEAP: Know What You Need, Efficient Activation Checkpointing
+message: "If you use KEAP, please cite the paper below."
 type: software
 authors:
-  - family-names: torchtitan team
-url: https://github.com/pytorch/torchtitan
+  - family-names: Ahmed
+    given-names: Danyal
+  - family-names: Oyallon
+    given-names: Edouard
+repository-code: https://github.com/da462/KEAP
+license: BSD-3-Clause
 preferred-citation:
-  type: conference-paper
-  title: "TorchTitan: One-stop PyTorch native solution for production ready LLM pre-training"
+  type: article
+  title: "Know What You Need: Efficient Activation Checkpointing"
   authors:
-    - family-names: Liang
-      given-names: Wanchao
-    - family-names: Liu
-      given-names: Tianyu
-    - family-names: Wright
-      given-names: Less
-    - family-names: Constable
-      given-names: Will
-    - family-names: Gu
-      given-names: Andrew
-    - family-names: Huang
-      given-names: Chien-Chin
-    - family-names: Zhang
-      given-names: Iris
-    - family-names: Feng
-      given-names: Wei
-    - family-names: Huang
-      given-names: Howard
-    - family-names: Wang
-      given-names: Junjie
-    - family-names: Purandare
-      given-names: Sanket
-    - family-names: Nadathur
-      given-names: Gokul
-    - family-names: Idreos
-      given-names: Stratos
-  collection-title: "The Thirteenth International Conference on Learning Representations (ICLR 2025)"
-  year: 2025
-  url: "https://openreview.net/forum?id=SFN6Wm7YBI"
+    - family-names: Ahmed
+      given-names: Danyal
+    - family-names: Oyallon
+      given-names: Edouard
+  year: 2026
+  url: https://arxiv.org/abs/2611.09614
