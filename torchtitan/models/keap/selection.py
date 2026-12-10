@@ -12,7 +12,7 @@ from typing import Literal
 
 import torch
 
-Selection = Literal["topk", "sampling"]
+Selection = Literal["topk", "randk", "sampling"]
 Granularity = Literal["token", "microbatch"]
 Replay = Literal["mask", "slice"]
 
@@ -22,7 +22,7 @@ class ReplayPolicy:
     """One module's selector and replay implementation.
 
     ``max_inverse_probability`` bounds a sampled component's replay weight.
-    It is required for sampling and unused for deterministic Top-k selection.
+    It is required for Bernoulli sampling and unused for Top-k and Rand-k.
     """
 
     keep_fraction: float
@@ -36,8 +36,8 @@ class ReplayPolicy:
     def __post_init__(self) -> None:
         if not math.isfinite(self.keep_fraction) or not 0 < self.keep_fraction <= 1:
             raise ValueError("keep_fraction must be finite and in (0, 1]")
-        if self.selection not in {"topk", "sampling"}:
-            raise ValueError("selection must be 'topk' or 'sampling'")
+        if self.selection not in {"topk", "randk", "sampling"}:
+            raise ValueError("selection must be 'topk', 'randk', or 'sampling'")
         if self.granularity not in {"token", "microbatch"}:
             raise ValueError("granularity must be 'token' or 'microbatch'")
         if self.replay not in {"mask", "slice"}:
@@ -105,48 +105,67 @@ def select_replay_factor(scores: torch.Tensor, policy: ReplayPolicy) -> torch.Te
 
     The leading dimension denotes packed tokens.  Microbatch selection reduces
     their scores with an L2 norm and returns one factor shared by all tokens.
-    Sampling stores the drawn mask divided by its (clipped) probability.
+    Rand-k draws exactly k groups and scales them by n/k. Sampling stores the
+    Bernoulli mask divided by its (clipped) probability. Rand-k uses only the
+    tensor's shape and device; its values need not contain importance scores.
     """
 
-    if scores.ndim != 2 or scores.shape[-1] == 0:
-        raise ValueError("scores must have shape [tokens, nonempty units]")
-    scores = scores.detach().float()
-    if not torch.isfinite(scores).all() or (scores < 0).any():
-        raise ValueError("selection scores must be finite and nonnegative")
+    if scores.ndim != 2 or scores.shape[0] == 0 or scores.shape[-1] == 0:
+        raise ValueError("scores must have shape [nonempty tokens, nonempty units]")
     num_tokens, num_units = scores.shape
     if num_units % policy.unit_group_size:
         raise ValueError("selected dimension must be divisible by unit_group_size")
-    if policy.granularity == "microbatch":
-        scores = scores.square().sum(dim=0, keepdim=True).sqrt()
-    elif policy.token_group_size > 1:
-        scores = torch.stack(
-            [
-                part.square().sum(dim=0).sqrt()
-                for part in scores.split(policy.token_group_size)
-            ]
+    num_groups = num_units // policy.unit_group_size
+    keep_count = _keep_count(num_groups, policy.keep_fraction)
+    if policy.selection == "randk":
+        num_rows = (
+            1
+            if policy.granularity == "microbatch"
+            else math.ceil(num_tokens / policy.token_group_size)
         )
-    if policy.unit_group_size > 1:
-        scores = scores.unflatten(-1, (-1, policy.unit_group_size))
-        scores = scores.square().sum(dim=-1).sqrt()
-
-    keep_count = _keep_count(scores.shape[-1], policy.keep_fraction)
-    if keep_count == scores.shape[-1]:
-        factor = torch.ones_like(scores)
-    elif policy.selection == "topk":
-        chosen = torch.topk(scores, k=keep_count, dim=-1, sorted=False).indices
-        factor = torch.zeros_like(scores)
-        factor.scatter_(-1, chosen, 1)
+        factor = torch.ones((num_rows, num_groups), device=scores.device)
+        if keep_count != num_groups:
+            chosen = (
+                torch.rand(factor.shape, device=scores.device)
+                .topk(keep_count, dim=-1, sorted=False)
+                .indices
+            )
+            factor.zero_().scatter_(-1, chosen, num_groups / keep_count)
     else:
-        assert policy.max_inverse_probability is not None
-        probabilities = _sampling_probabilities(
-            scores,
-            keep_count=keep_count,
-            max_inverse_probability=policy.max_inverse_probability,
-        )
-        drawn = (
-            torch.rand(probabilities.shape, device=probabilities.device) < probabilities
-        )
-        factor = drawn.float() / probabilities
+        scores = scores.detach().float()
+        if not torch.isfinite(scores).all() or (scores < 0).any():
+            raise ValueError("selection scores must be finite and nonnegative")
+        if policy.granularity == "microbatch":
+            scores = scores.square().sum(dim=0, keepdim=True).sqrt()
+        elif policy.token_group_size > 1:
+            scores = torch.stack(
+                [
+                    part.square().sum(dim=0).sqrt()
+                    for part in scores.split(policy.token_group_size)
+                ]
+            )
+        if policy.unit_group_size > 1:
+            scores = scores.unflatten(-1, (-1, policy.unit_group_size))
+            scores = scores.square().sum(dim=-1).sqrt()
+
+        if keep_count == num_groups:
+            factor = torch.ones_like(scores)
+        elif policy.selection == "topk":
+            chosen = torch.topk(scores, k=keep_count, dim=-1, sorted=False).indices
+            factor = torch.zeros_like(scores)
+            factor.scatter_(-1, chosen, 1)
+        else:
+            assert policy.max_inverse_probability is not None
+            probabilities = _sampling_probabilities(
+                scores,
+                keep_count=keep_count,
+                max_inverse_probability=policy.max_inverse_probability,
+            )
+            drawn = (
+                torch.rand(probabilities.shape, device=probabilities.device)
+                < probabilities
+            )
+            factor = drawn.float() / probabilities
     factor = factor.repeat_interleave(policy.unit_group_size, dim=-1)
     if policy.granularity == "microbatch":
         return factor.squeeze(0).detach()

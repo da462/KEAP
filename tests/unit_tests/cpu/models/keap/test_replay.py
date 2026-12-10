@@ -84,7 +84,7 @@ def make_module(
 
 
 @pytest.mark.parametrize("target", ["ffn", "attention"])
-@pytest.mark.parametrize("selection", ["topk", "sampling"])
+@pytest.mark.parametrize("selection", ["topk", "randk", "sampling"])
 @pytest.mark.parametrize(
     "granularity,replay", [("token", "mask"), ("microbatch", "slice")]
 )
@@ -150,6 +150,44 @@ def test_sampling_cap_and_budget():
     assert torch.isfinite(factors).all()
     assert factors.min() >= 0
     assert factors.max() <= 4
+
+
+@pytest.mark.parametrize(
+    "granularity,replay", [("token", "mask"), ("microbatch", "slice")]
+)
+def test_randk_has_exact_size_and_ignores_scores(granularity, replay):
+    policy = ReplayPolicy(
+        keep_fraction=0.5,
+        selection="randk",
+        granularity=granularity,
+        replay=replay,
+        token_group_size=2 if granularity == "token" else 1,
+        unit_group_size=2,
+    )
+    scores = torch.arange(40, dtype=torch.float32).reshape(5, 8)
+    torch.manual_seed(23)
+    factor = select_replay_factor(scores, policy)
+    torch.manual_seed(23)
+    torch.testing.assert_close(factor, select_replay_factor(-scores, policy))
+    assert factor.shape == ((5, 8) if granularity == "token" else (8,))
+    assert torch.all((factor == 0) | (factor == 2))
+    assert torch.all((factor != 0).sum(dim=-1) == 4)
+    assert torch.all(factor.sum(dim=-1) == 8)
+    torch.testing.assert_close(factor[..., 0::2], factor[..., 1::2])
+    if granularity == "token":
+        torch.testing.assert_close(factor[0], factor[1])
+        torch.testing.assert_close(factor[2], factor[3])
+
+
+def test_randk_rejects_bernoulli_cap():
+    with pytest.raises(ValueError, match="only applies to sampling"):
+        ReplayPolicy(
+            keep_fraction=0.5,
+            selection="randk",
+            granularity="token",
+            replay="mask",
+            max_inverse_probability=4,
+        )
 
 
 def test_sliced_attention_rejects_gqa():

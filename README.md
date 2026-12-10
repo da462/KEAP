@@ -6,7 +6,7 @@ Based on TorchTitan [`97230c2`](https://github.com/pytorch/torchtitan/commit/972
 
 ## What is included
 
-- Top-k or capped Bernoulli selection for FFN channels and attention heads.
+- Top-k, uniform Rand-k, or capped Bernoulli selection for FFN channels and attention heads.
 - Per-token zero masking, with optional token and channel grouping.
 - Per-microbatch sliced replay that reduces FFN or attention projection dimensions.
 - Checkpoint-local selectors reused in backward, with PyTorch RNG preservation for stochastic recomputation.
@@ -32,7 +32,7 @@ def configure(recipe, *, keep_fraction: float):
     return recipe
 ```
 
-Use `selection="sampling"` with `max_inverse_probability` for clipped sampling. Set `token_group_size` or `unit_group_size` for grouped selection. Attention can be configured through `KEAPConfig.attention`.
+Use `selection="randk"` for uniform fixed-size selection, or `selection="sampling"` with `max_inverse_probability` for clipped Bernoulli sampling. Set `token_group_size` or `unit_group_size` for grouped selection. Attention can be configured through `KEAPConfig.attention`.
 
 TorchTitan supports separate Muon and AdamW learning rates. To use the Moonshot Muon adjustment, set `adjust_lr_fn="match_rms_adamw"` on the existing Muon config:
 

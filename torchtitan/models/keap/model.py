@@ -98,8 +98,11 @@ class KEAPFeedForward(DenseFeedForward):
     def _dense_with_factor(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         activation = self.activation_fn(self.w13(x))
         with torch.no_grad():
-            column_norm = self.w2.weight.detach().float().norm(dim=0)
-            scores = activation.detach().float().abs() * column_norm
+            if self.policy.selection == "randk":
+                scores = activation.detach()
+            else:
+                column_norm = self.w2.weight.detach().float().norm(dim=0)
+                scores = activation.detach().float().abs() * column_norm
             factor = select_replay_factor(scores, self.policy)
         return self.w2(activation), factor
 
@@ -206,7 +209,12 @@ class KEAPAttention(GQAttention):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         context = self._dense_context(x, attention_metadata, positions)
         with torch.no_grad():
-            factor = select_replay_factor(self._scores(context), self.policy)
+            scores = (
+                context.detach()[..., 0]
+                if self.policy.selection == "randk"
+                else self._scores(context)
+            )
+            factor = select_replay_factor(scores, self.policy)
         return self.wo(context.flatten(-2)), factor
 
     def _masked_replay(
